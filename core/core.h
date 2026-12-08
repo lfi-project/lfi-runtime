@@ -27,6 +27,16 @@ struct LFIEngine {
 };
 
 struct LFIBox {
+    // Set to 1 once the box has faulted (see lfi_box_faulted). The trampoline
+    // reads it at offset BOX_FAULTED to refuse entry into a faulted box.
+    _Atomic(uint8_t) faulted;
+    // Set by lfi_box_enable_recovery.
+    _Atomic(bool) recover;
+    // Claimed by the first context to fault, which fills in fault_info before
+    // setting faulted.
+    _Atomic(bool) fault_claimed;
+    struct LFIFaultInfo fault_info;
+
     // Non-zero protection key if pku is enabled (zero if disabled).
     int pkey;
 
@@ -128,12 +138,21 @@ struct LFIContext {
     // are stored here.
     struct LFIRegs regs;
 
-    // Set to 1 by lfi_ctx_abort_cb: the next callback to return ends the
-    // invocation that made it instead of resuming the sandbox.
+    // Set to ABORT_KIND_CB by lfi_ctx_abort_cb, and to ABORT_KIND_FAULT by a
+    // fault: the next callback to return ends the invocation that made it
+    // instead of resuming the sandbox (see arch_asm.h).
     uint64_t abort_callback;
-    // Set to 1 if the most recent invocation to return was ended by an aborted
-    // callback (see lfi_ctx_abort_cb_status).
+    // The ABORT_KIND_* value that ended the most recent invocation or run to
+    // return, or 0 if the sandbox returned.
     uint64_t abort_status;
+
+    // The host stack pointer that lfi_ctx_entry saved for the current
+    // lfi_ctx_run. While regs.host_sp equals it, the innermost frame is the
+    // run's rather than a nested invocation's.
+    uintptr_t run_host_sp;
+
+    // Sandbox that this context is associated with.
+    struct LFIBox *box;
 
 #ifdef SEGUE_CACHE_GS
     uintptr_t *gs_cache;
@@ -153,12 +172,13 @@ struct LFIContext {
     // runtime.
     void *userdata;
 
-    // Sandbox that this context is associated with.
-    struct LFIBox *box;
 
     // True while regs.host_sp refers to a frame pushed by lfi_ctx_entry rather
     // than one pushed by lfi_trampoline.
     bool in_ctx_run;
+
+    // Set when the current lfi_ctx_run is being ended by a fault.
+    bool run_faulted;
 };
 
 // Gives the calling host thread access to every protection key.
@@ -174,6 +194,15 @@ extern thread_local int lfi_error;
 extern thread_local char *lfi_error_desc;
 
 void lfi_box_cb_free(struct LFIBox *box);
+
+// Returns the value that lfi_ctx_run returns when a fault in box ends it.
+int
+fault_run_code(struct LFIBox *box);
+
+// Removes box from the set of boxes whose faults are recovered. Called by
+// lfi_box_free.
+void
+fault_box_unregister(struct LFIBox *box);
 
 void lfi_init_sigaltstack(struct LFIEngine *engine);
 

@@ -1,3 +1,4 @@
+#include "arch_asm.h"
 #include "core.h"
 #include "ctxreg.h"
 #include "lfi_core.h"
@@ -67,6 +68,12 @@ lfi_ctx_data(struct LFIContext *ctx)
 EXPORT int
 lfi_ctx_run(struct LFIContext *ctx, uintptr_t entry)
 {
+    // A faulted box is never entered again.
+    if (lfi_box_faulted(ctx->box, NULL)) {
+        ctx->abort_status = ABORT_KIND_FAULT;
+        return fault_run_code(ctx->box);
+    }
+
     lfi_init_sigaltstack(ctx->box->engine);
     // Save the ctx in invoke info so it can be retrieved via lfi_cur_ctx.
     lfi_invoke_info.ctx = &ctx;
@@ -80,8 +87,11 @@ lfi_ctx_run(struct LFIContext *ctx, uintptr_t entry)
     int ret = lfi_ctx_entry(ctx, (uintptr_t *) &ctx->regs.host_sp, entry);
     ctx->in_ctx_run = false;
     // The run did not end in an aborted callback (see
-    // lfi_ctx_abort_cb_status), although a nested invocation may have.
-    ctx->abort_status = 0;
+    // lfi_ctx_abort_cb_status), although a nested invocation may have. It
+    // may have ended in a fault.
+    ctx->abort_status = ctx->run_faulted ? ABORT_KIND_FAULT : 0;
+    ctx->run_faulted = false;
+    ctx->run_host_sp = 0;
     return ret;
 }
 
@@ -145,11 +155,19 @@ lfi_cur_ctx(void)
 EXPORT void
 lfi_ctx_abort_cb(struct LFIContext *ctx)
 {
-    ctx->abort_callback = 1;
+    // A pending fault abort already ends every enclosing invocation.
+    if (ctx->abort_callback == 0)
+        ctx->abort_callback = ABORT_KIND_CB;
 }
 
 EXPORT bool
 lfi_ctx_abort_cb_status(struct LFIContext *ctx)
 {
-    return ctx->abort_status == 1;
+    return ctx->abort_status == ABORT_KIND_CB;
+}
+
+EXPORT bool
+lfi_ctx_fault_status(struct LFIContext *ctx)
+{
+    return ctx->abort_status == ABORT_KIND_FAULT;
 }

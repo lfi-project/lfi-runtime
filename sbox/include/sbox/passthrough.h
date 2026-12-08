@@ -72,6 +72,11 @@ public:
     // Static mode: no library loading, use direct function pointers.
     Sandbox() = default;
 
+    // Native code cannot be recovered from, so a passthrough sandbox never
+    // reports a fault.
+    bool faulted() const { return false; }
+    FaultInfo fault_info() const { return {}; }
+
     ~Sandbox() {
         idmem_reset();
         if (handle_) {

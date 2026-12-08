@@ -25,6 +25,11 @@ _Static_assert(offsetof(struct Sys, ctx) == 0,
 _Static_assert(offsetof(struct Sys, rtcalls) == 8,
     "incorrect rtcalls offset");
 
+_Static_assert(offsetof(struct LFIBox, faulted) == BOX_FAULTED,
+    "incorrect faulted offset");
+_Static_assert(sizeof(((struct LFIBox *) 0)->faulted) == 1,
+    "the trampoline reads faulted as a byte");
+
 _Static_assert(offsetof(struct LFIRegs, host_sp) == REGS_HOST_SP,
     "incorrect REGS offset");
 _Static_assert(offsetof(struct LFIRegs, retaddr) == REGS_RETADDR,
@@ -54,6 +59,10 @@ _Static_assert(offsetof(struct LFIRegs, vector) % 16 == 0,
 
 _Static_assert(offsetof(struct LFIContext, abort_callback) == CTX_ABORT_CALLBACK,
     "incorrect abort_callback offset");
+_Static_assert(offsetof(struct LFIContext, run_host_sp) == CTX_RUN_HOST_SP,
+    "incorrect run_host_sp offset");
+_Static_assert(offsetof(struct LFIContext, box) == CTX_BOX,
+    "incorrect box offset");
 _Static_assert(offsetof(struct LFIContext, abort_status) == CTX_ABORT_STATUS,
     "incorrect abort_status offset");
 _Static_assert(offsetof(struct LFIContext, ctxreg) == CTX_CTXREG,
@@ -113,6 +122,10 @@ _Static_assert(offsetof(struct LFIRegs, xmm) % 16 == 0,
 
 _Static_assert(offsetof(struct LFIContext, abort_callback) == CTX_ABORT_CALLBACK,
     "incorrect abort_callback offset");
+_Static_assert(offsetof(struct LFIContext, run_host_sp) == CTX_RUN_HOST_SP,
+    "incorrect run_host_sp offset");
+_Static_assert(offsetof(struct LFIContext, box) == CTX_BOX,
+    "incorrect box offset");
 _Static_assert(offsetof(struct LFIContext, abort_status) == CTX_ABORT_STATUS,
     "incorrect abort_callback offset");
 

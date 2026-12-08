@@ -441,6 +441,27 @@ inline bool in_sandbox_call(const void* sb) {
 
 } // namespace detail
 
+// Describes why a sandbox faulted (see Sandbox::fault_info).
+struct FaultInfo {
+    enum class Kind {
+        // The sandbox has not faulted.
+        None,
+        // Sandbox code raised a hardware exception, delivered as signal signo
+        // with si_code code at instruction pc, accessing addr.
+        Signal,
+        // The sandboxed library asked to exit, with exit status code.
+        Exit,
+        // The sandboxed library made a request that the runtime could not
+        // service.
+        Runtime,
+    };
+    Kind kind = Kind::None;
+    int signo = 0;
+    int code = 0;
+    uintptr_t pc = 0;
+    uintptr_t addr = 0;
+};
+
 // TypedName carries a function's name string along with its declared type.
 // Created by the SBOX_FN macro in dynamic mode so that call-site type checking
 // can be performed against the library header declaration.

@@ -5,14 +5,10 @@
 
 #include <stdlib.h>
 
-uintptr_t
-syshandle(struct LFILinuxThread *t, uintptr_t sysno, uintptr_t a0, uintptr_t a1,
-    uintptr_t a2, uintptr_t a3, uintptr_t a4, uintptr_t a5)
+static uintptr_t
+dispatch(struct LFILinuxThread *t, uintptr_t sysno, uintptr_t a0,
+    uintptr_t a1, uintptr_t a2, uintptr_t a3, uintptr_t a4, uintptr_t a5)
 {
-    // Leave now if another thread asked the sandbox to terminate. This is the
-    // only point where an arbitrary thread can be told to go.
-    sys_checkpoint(t);
-
     uintptr_t r = -LINUX_ENOSYS;
 
     // The full configuration (if built in) gets the first look at every
@@ -54,5 +50,22 @@ syshandle(struct LFILinuxThread *t, uintptr_t sysno, uintptr_t a0, uintptr_t a1,
         }
     }
 
+    return r;
+}
+
+uintptr_t
+syshandle(struct LFILinuxThread *t, uintptr_t sysno, uintptr_t a0, uintptr_t a1,
+    uintptr_t a2, uintptr_t a3, uintptr_t a4, uintptr_t a5)
+{
+    // Leave now if another thread asked the sandbox to terminate. This is the
+    // only point where an arbitrary thread can be told to go.
+    sys_checkpoint(t);
+
+    uintptr_t r = dispatch(t, sysno, a0, a1, a2, a3, a4, a5);
+
+    // A thread that was blocked while another thread faulted the sandbox
+    // leaves it instead of returning to it.
+    if (lfi_box_faulted(t->proc->box, NULL))
+        thread_exit(t, LFI_EXIT_THREAD, 0);
     return r;
 }

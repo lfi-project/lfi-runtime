@@ -628,6 +628,7 @@ lfi_box_munmap_unpinned(struct LFIBox *box, lfiptr addr, size_t size)
 EXPORT void
 lfi_box_free(struct LFIBox *box)
 {
+    fault_box_unregister(box);
     size_t pagesize = box->engine->opts.pagesize;
     uintptr_t start = box->sys_page ? box->base - pagesize : box->base;
     void *p = mmap((void *) start, box->max - start, PROT_NONE,

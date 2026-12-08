@@ -15,6 +15,22 @@ thread_exit(struct LFILinuxThread *t, enum LFIExitKind kind, int code)
             memory_order_release);
     }
 
+    // A context that the host entered through the trampoline cannot exit: the
+    // host is waiting for its invocation to return. If recovery is enabled,
+    // the sandbox is marked faulted and the invocation ends. The exception is
+    // a thread that is being detached, which the sandbox exits to tear down.
+    // A sandbox that asks to exit as a whole is treated as faulted too, and
+    // any context leaving a faulted sandbox ends as faulted.
+    bool invoked = (t->owner == LFI_THREAD_HOST || t->paused) && !t->detaching;
+    if (invoked || kind == LFI_EXIT_PROCESS ||
+        lfi_box_faulted(t->proc->box, NULL)) {
+        struct LFIFaultInfo info = {
+            .kind = LFI_FAULT_EXIT,
+            .code = code,
+        };
+        lfi_ctx_fault(t->ctx, &info);
+    }
+
     // The full configuration clears the thread's clear-child-tid address. It
     // also returns a host thread that attached itself through the trampoline
     // to the host, since that thread is not ours to terminate, so this only

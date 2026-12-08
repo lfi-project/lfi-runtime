@@ -41,6 +41,11 @@ full_clone_thread(struct LFILinuxProc *proc, struct LFILinuxThread **o_t)
 {
     struct LFIFullProc *full = proc->full;
 
+    // A faulted sandbox cannot create threads, so the runtime builds the
+    // context.
+    if (lfi_box_faulted(proc->box, NULL))
+        return false;
+
     {
         // Read clone_ctx under the lock too, since full_init_clone may still
         // be setting it up.
@@ -51,6 +56,13 @@ full_clone_thread(struct LFILinuxProc *proc, struct LFILinuxThread **o_t)
         full_new_ctx = NULL;
         (void) LFI_INVOKE(proc->box, &full->clone_ctx, full->thread_create,
             lfiptr, (void) );
+    }
+
+    // The sandbox faulted while creating the thread.
+    if (lfi_box_faulted(proc->box, NULL)) {
+        if (full_new_ctx)
+            lfi_thread_free(lfi_ctx_data(full_new_ctx));
+        return false;
     }
 
     // Cloning failed for some reason.

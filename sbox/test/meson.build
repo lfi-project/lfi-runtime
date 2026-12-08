@@ -169,6 +169,39 @@ if lficc.found() and sbox_lfi_supported
     suite: ['sbox'],
   )
 
+  faultlib_lfi = custom_target('faultlib.lfi',
+    input: ['faultlib.c'] + testlib_extra_srcs,
+    output: 'faultlib.lfi',
+    command: [lficc, '-static-pie', '-o', '@OUTPUT@', '@INPUT@',
+              '-lboxrt', '-Wl,--export-dynamic', '-O2'],
+  )
+  faultlib_init_lfi = custom_target('faultlib_init.lfi',
+    input: ['faultlib_init.c'] + testlib_extra_srcs,
+    output: 'faultlib_init.lfi',
+    command: [lficc, '-static-pie', '-o', '@OUTPUT@', '@INPUT@',
+              '-lboxrt', '-Wl,--export-dynamic', '-O2'],
+  )
+
+  faultlib_exit_lfi = custom_target('faultlib_exit.lfi',
+    input: ['faultlib_exit.c'] + testlib_extra_srcs,
+    output: 'faultlib_exit.lfi',
+    command: [lficc, '-static-pie', '-o', '@OUTPUT@', '@INPUT@',
+              '-lboxrt', '-Wl,--export-dynamic', '-O2'],
+  )
+
+  test_lfi_fault = executable('test_lfi_fault',
+    'test_lfi_fault.cpp',
+    include_directories: [test_inc],
+    dependencies: [sbox_lfi_dep, thread_dep],
+    install: false,
+  )
+  test('lfi_fault', test_lfi_fault,
+    workdir: meson.current_build_dir(),
+    depends: [testlib_lfi, faultlib_lfi, faultlib_init_lfi, faultlib_exit_lfi],
+    protocol: 'tap',
+    suite: ['sbox'],
+  )
+
   test_lfi_detach = executable('test_lfi_detach',
     'test_lfi_detach.cpp',
     include_directories: [test_inc],

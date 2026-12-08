@@ -45,6 +45,10 @@ sys_checkpoint(struct LFILinuxThread *t)
     if (atomic_load_explicit(&t->proc->terminating, memory_order_acquire))
         thread_exit(t, LFI_EXIT_THREAD,
             atomic_load_explicit(&t->proc->exit_code, memory_order_relaxed));
+    // Another thread faulted the sandbox (see lfi_box_enable_recovery), and
+    // thread_exit ends this context as faulted.
+    if (lfi_box_faulted(t->proc->box, NULL))
+        thread_exit(t, LFI_EXIT_THREAD, 0);
 }
 
 uintptr_t

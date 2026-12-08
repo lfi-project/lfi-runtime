@@ -8,6 +8,17 @@
 #define REGS_HOST_SP 0
 #define REGS_RETADDR 8
 
+// Offset of the faulted byte in struct LFIBox.
+#define BOX_FAULTED 0
+
+// Values of LFIContext.abort_callback and abort_status. A callback abort ends
+// only the invocation that made the callback, so abort_callback is cleared
+// when it takes effect. A fault leaves abort_callback set, so that every
+// enclosing callback on the context aborts in turn and no invocation resumes
+// the faulted sandbox.
+#define ABORT_KIND_CB    1
+#define ABORT_KIND_FAULT 2
+
 // Offsets for Sys page location.
 #define SYS_SIZE       (8 + 32 * 8)
 #define SYS_CTX_OFFSET (-SYS_SIZE)
@@ -32,7 +43,9 @@
 
 #define CTX_ABORT_CALLBACK 800
 #define CTX_ABORT_STATUS   808
-#define CTX_CTXREG         816
+#define CTX_RUN_HOST_SP    816
+#define CTX_BOX            824
+#define CTX_CTXREG         832
 
 #define REG_BASE  x27
 #define REG_ADDR  x28
@@ -136,8 +149,10 @@
 
 #define CTX_ABORT_CALLBACK 432
 #define CTX_ABORT_STATUS   440
+#define CTX_RUN_HOST_SP    448
+#define CTX_BOX            456
 // Offset of the gs_cache pointer (only present when SEGUE_CACHE_GS is enabled).
-#define CTX_GS_CACHE       448
+#define CTX_GS_CACHE       464
 
 // clang-format off
 #ifdef __ASSEMBLER__

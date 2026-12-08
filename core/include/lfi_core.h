@@ -1,5 +1,6 @@
 #pragma once
 
+#include <signal.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -327,6 +328,114 @@ lfi_ctx_abort_cb(struct LFIContext *ctx);
 bool
 lfi_ctx_abort_cb_status(struct LFIContext *ctx);
 
+// Fault recovery.
+//
+// By default, a sandbox that faults takes down the whole process, just as a
+// fault in the host would. With recovery enabled for a box, the runtime
+// instead catches the signal, marks the box as faulted, and returns from the
+// invocation that faulted as if the sandboxed function had returned zero. The
+// box then stays faulted: further invocations return immediately (with zeroed
+// return values) without entering the sandbox, so the caller should treat the
+// sandbox as unavailable and eventually free it.
+//
+// Recovery requires that the fault is delivered on an alternate signal stack,
+// since the sandbox stack may be the reason for the fault and must not hold
+// the host's signal frame (see no_init_sigaltstack). A fault delivered on the
+// sandbox stack is not recovered. Threads that enter a sandbox through
+// lfi_ctx_run or lfi_clone, and the thread that enables recovery, get one
+// automatically. Other threads that run in the box at the
+// time of the fault keep running until they leave it, since a faulted box does
+// not stop them.
+
+// Why a box was marked as faulted.
+enum {
+    LFI_FAULT_NONE = 0,
+    // Sandbox code raised a hardware exception (delivered as a signal).
+    LFI_FAULT_SIGNAL = 1,
+    // The sandbox asked to exit, either as a whole or from a context that the
+    // host invoked (reported by the Linux runtime through lfi_ctx_fault).
+    LFI_FAULT_EXIT = 2,
+    // The sandbox made a runtime call that the runtime could not service
+    // (reported through lfi_ctx_fault).
+    LFI_FAULT_RUNTIME = 3,
+};
+
+struct LFIFaultInfo {
+    // One of the LFI_FAULT_* values.
+    int kind;
+    // For LFI_FAULT_SIGNAL, the signal number and its si_code. For
+    // LFI_FAULT_EXIT, code is the exit status the sandbox requested.
+    int signo;
+    int code;
+    // For LFI_FAULT_SIGNAL, the address of the faulting instruction, which is
+    // inside the sandbox unless a runtime transition faulted on behalf of the
+    // sandbox, and the faulting memory address (si_addr).
+    uintptr_t pc;
+    uintptr_t addr;
+};
+
+// Enables fault recovery for box. This does not install any signal handlers:
+// faults are only recovered if the signals they raise reach lfi_handle_signal,
+// either from the host's own handlers or from the ones that
+// lfi_install_fault_handlers installs. Returns false (and sets lfi_errno) if
+// recovery is not supported on this platform or memory could not be
+// allocated.
+bool
+lfi_box_enable_recovery(struct LFIBox *box);
+
+// Installs process-wide handlers for SIGSEGV, SIGBUS, SIGILL, SIGFPE and
+// SIGTRAP that call lfi_handle_signal, and pass every signal it does not
+// handle to the handler that was installed before them, so they can coexist
+// with host crash handlers. Handlers that the host installs later replace
+// them, and must call lfi_handle_signal themselves. Calls after the first do
+// nothing. Returns false (and sets lfi_errno) if recovery is not supported on
+// this platform or the handlers could not be installed.
+bool
+lfi_install_fault_handlers(void);
+
+// Returns true if recovery is enabled for box.
+bool
+lfi_box_recovery_enabled(struct LFIBox *box);
+
+// Returns true if box has faulted. If info is non-NULL and the box has
+// faulted, *info describes the first fault.
+bool
+lfi_box_faulted(struct LFIBox *box, struct LFIFaultInfo *info);
+
+// Returns true if the most recent invocation or lfi_ctx_run on ctx to return
+// was ended because the box faulted, rather than by the sandbox returning.
+// A run that ends this way returns 128 plus the signal number for
+// LFI_FAULT_SIGNAL, the exit status for LFI_FAULT_EXIT, or 128 plus SIGABRT
+// for LFI_FAULT_RUNTIME. A fault in an invocation made from a callback also
+// ends the invocation or run that made the callback.
+bool
+lfi_ctx_fault_status(struct LFIContext *ctx);
+
+// Marks ctx's box as faulted and ends the innermost invocation (or
+// lfi_ctx_run) on ctx as if it had faulted. Intended for runtime call
+// handlers, such as a system call handler, that find that the sandbox cannot
+// continue, and must not be called from a callback. Does not return if
+// recovery is enabled for the box. Otherwise it returns without doing
+// anything, and the caller should fall back to terminating.
+void
+lfi_ctx_fault(struct LFIContext *ctx, const struct LFIFaultInfo *info);
+
+// For hosts that install their own signal handlers, instead of calling
+// lfi_install_fault_handlers: call this first from the handler for each of
+// SIGSEGV, SIGBUS, SIGILL, SIGFPE and SIGTRAP. Returns true if the signal was
+// a fault in a box with recovery enabled, in which case ucontext has been
+// modified so that returning from the handler recovers, and the handler must
+// return without doing anything else. Returns false otherwise, and the
+// handler should treat the signal as it would without LFI. Async-signal-safe.
+//
+// The handlers must be installed with SA_SIGINFO, and with SA_ONSTACK so that
+// they run on the alternate signal stack (see no_init_sigaltstack), because
+// the sandbox's stack may be what faulted. Recovery also assumes that the
+// handler is not interrupted by another signal that enters the same sandbox,
+// so blocking all signals in sa_mask is recommended.
+bool
+lfi_handle_signal(int sig, siginfo_t *info, void *ucontext);
+
 // Frees all resources associated with box and deallocates its reservation in
 // the LFIEngine in which it was allocated.
 void
@@ -452,6 +561,8 @@ enum {
     LFI_ERR_PKU = 6,
     // Option not supported in this configuration.
     LFI_ERR_UNSUPPORTED = 7,
+    // Error installing a signal handler.
+    LFI_ERR_SIGNAL = 8,
 };
 
 struct LFIInvokeInfo {

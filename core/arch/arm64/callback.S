@@ -123,21 +123,39 @@
     ldr d1, [x9, #REGS_V(1)]
 .endif
 
-    // Check if abort_callback is set.
+    // Check if abort_callback is set, or if another context faulted the box
+    // while the callback ran, which aborts the same way as a fault on this
+    // context.
     ldr x10, [x9, CTX_ABORT_CALLBACK]
-    cmp x10, #1
-    bne 1f
+    cbnz x10, 4f
+    ldr x10, [x9, CTX_BOX]
+    ldrb w10, [x10, #BOX_FAULTED]
+    cbz w10, 1f
+    mov x10, #ABORT_KIND_FAULT
+    str x10, [x9, CTX_ABORT_CALLBACK]
+4:
 
-    // Clear abort_callback and set abort_status.
-    str xzr, [x9, CTX_ABORT_CALLBACK]
-    mov x10, #1
-    str x10, [x9, CTX_ABORT_STATUS]
     // Point REGS_HOST_SP back at the host stack the trampoline saved.
-    add x10, sp, #32
-    str x10, [x9, REGS_HOST_SP]
-    // Return from the invocation, keeping the callback's return value.
+    add x11, sp, #32
+    str x11, [x9, REGS_HOST_SP]
+    cmp x10, #ABORT_KIND_CB
+    b.ne 2f
+    // A callback abort applies once: return from the invocation, keeping the
+    // callback's return value.
+    str xzr, [x9, CTX_ABORT_CALLBACK]
+    str x10, [x9, CTX_ABORT_STATUS]
     mov REG_BASE, x9
     b lfi_ret_abort
+2:
+    // A fault stays set (see ABORT_KIND_FAULT), and the invocation ends as
+    // faulted. A callback made by lfi_ctx_run ends the run instead.
+    mov x0, x9
+    ldr x12, [x9, CTX_RUN_HOST_SP]
+    cmp x11, x12
+    b.eq 3f
+    b lfi_fault_ret_host
+3:
+    b lfi_fault_end_run_cb
 1:
 
     // Restore the sandbox's callee-saved x22/x23.

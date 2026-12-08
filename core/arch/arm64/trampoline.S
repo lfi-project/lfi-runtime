@@ -201,6 +201,11 @@ lfi_trampoline_direct:
     lazy_ctx_clone
 
 .lfi_trampoline_common:
+    // A faulted box is never entered again: return as if the invocation
+    // faulted.
+    ldrb w9, [x21, #BOX_FAULTED]
+    cbnz w9, .Ltrampoline_faulted
+
     ldr x9, [x13, #REGS_RETADDR]
     // load target into x10
     mov x10, x22
@@ -238,6 +243,47 @@ lfi_trampoline_direct:
     br x16
     // the previous call should return through lfi_ret
     udf #0
+
+.Ltrampoline_faulted:
+    // Build the frame that lfi_ret_internal unwinds, without entering.
+    ldr x12, [x13, REGS_SP]
+    stp x12, xzr, [sp, #-16]!
+    mov x11, sp
+    str x11, [x13, REGS_HOST_SP]
+    mov x0, x13
+    b lfi_fault_ret_host
+
+// lfi_fault_ret(struct LFIContext *ctx)
+//
+// The fault handler resumes a faulted context here, with the sandbox's FP
+// control state still loaded. Ends the innermost invocation on ctx as faulted.
+.global lfi_fault_ret
+.p2align 4
+lfi_fault_ret:
+    bti jc
+    mov REG_BASE, x0
+    fpctrl_exit REG_BASE, x9, x10
+    b .Lfault_ret_common
+
+// lfi_fault_ret_host(struct LFIContext *ctx)
+//
+// Same as lfi_fault_ret, for callers already running with the host's state
+// (runtime call handlers, and the trampoline above).
+.global lfi_fault_ret_host
+.p2align 4
+lfi_fault_ret_host:
+    bti jc
+    mov REG_BASE, x0
+.Lfault_ret_common:
+    mov x9, #ABORT_KIND_FAULT
+    str x9, [REG_BASE, CTX_ABORT_STATUS]
+    // The invocation returns zero.
+    mov x0, xzr
+    mov x1, xzr
+    mov x8, xzr
+    fmov d0, xzr
+    fmov d1, xzr
+    b .lfi_ret_internal
 
 .global lfi_ret_end
 .p2align 4

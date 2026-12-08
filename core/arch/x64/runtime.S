@@ -15,6 +15,7 @@ lfi_ctx_entry:
     pushq %rbp
     // save stack to host_sp_ptr
     movq %rsp, (%rsi)
+    movq %rsp, CTX_RUN_HOST_SP(%rdi)
     // put entrypoint in %r11
     movq %rdx, %r11
 
@@ -86,6 +87,25 @@ lfi_ctx_end:
     popq %r14
     popq %r15
     ret
+
+// lfi_fault_end_run(struct LFIContext *ctx, int val)
+//
+// The fault handler resumes a faulted context that was entered with
+// lfi_ctx_run here, with the sandbox's PKU and FP control state still loaded.
+// Ends the run with val.
+.global lfi_fault_end_run
+.p2align 4
+lfi_fault_end_run:
+    endbr64
+#ifdef HAVE_PKU
+    pku_all_access
+#endif
+    // Discard pending x87 exceptions and register contents, which the next
+    // waiting x87 instruction would otherwise raise or hand to the host.
+    fnclex
+    emms
+    fpctrl_exit %rdi
+    jmp lfi_ctx_end
 
 .global lfi_syscall_entry
 .p2align 4
@@ -187,6 +207,9 @@ lfi_syscall_entry:
 .p2align 4
 lfi_rtcall_bad:
     endbr64
+// The fault handler recovers from this trap on behalf of the sandbox.
+.global lfi_fault_site_rtcall
+lfi_fault_site_rtcall:
     ud2
 
 #ifndef __APPLE__

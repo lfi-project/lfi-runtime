@@ -32,6 +32,8 @@ name(int err)
         return "sigaltstack failed";
     case LFI_ERR_UNSUPPORTED:
         return "unsupported option";
+    case LFI_ERR_SIGNAL:
+        return "signal handler installation failed";
     default:
         return "unknown error";
     }

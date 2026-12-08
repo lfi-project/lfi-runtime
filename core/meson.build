@@ -9,6 +9,7 @@ srcs = files(
   'box.c',
   'ctx.c',
   'trampoline.c',
+  'fault.c',
   'arch_asm.c',
   'boxmap.c',
   'extalloc.c',

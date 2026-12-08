@@ -59,6 +59,7 @@ detach_ctx(struct LFILinuxProc *proc, struct LFIContext *ctx)
 {
     struct LFILinuxThread *thread = lfi_ctx_data(ctx);
 
+    thread->detaching = true;
     full_detach_thread(thread);
     lfi_thread_free(thread);
 
@@ -208,6 +209,9 @@ EXPORT void *
 lfi_lib_malloc(struct LFIBox *box, struct LFIContext **ctxp, size_t size)
 {
     struct LFILinuxProc *proc = lfi_box_data(box);
+    // A faulted sandbox is not entered again.
+    if (lfi_box_faulted(box, NULL))
+        return NULL;
     ensure(proc->libsyms.malloc);
 
     lfiptr p = LFI_INVOKE(proc->box, ctxp, proc->libsyms.malloc, lfiptr,
@@ -223,6 +227,9 @@ EXPORT void *
 lfi_lib_realloc(struct LFIBox *box, struct LFIContext **ctxp, void *old, size_t size)
 {
     struct LFILinuxProc *proc = lfi_box_data(box);
+    // A faulted sandbox is not entered again.
+    if (lfi_box_faulted(box, NULL))
+        return NULL;
     ensure(proc->libsyms.realloc);
 
     lfiptr p = LFI_INVOKE(proc->box, ctxp, proc->libsyms.realloc, lfiptr,
@@ -239,6 +246,9 @@ lfi_lib_calloc(struct LFIBox *box, struct LFIContext **ctxp, size_t count,
     size_t size)
 {
     struct LFILinuxProc *proc = lfi_box_data(box);
+    // A faulted sandbox is not entered again.
+    if (lfi_box_faulted(box, NULL))
+        return NULL;
     ensure(proc->libsyms.calloc);
 
     size_t total;
@@ -258,6 +268,9 @@ EXPORT void
 lfi_lib_free(struct LFIBox *box, struct LFIContext **ctxp, void *p)
 {
     struct LFILinuxProc *proc = lfi_box_data(box);
+    // A faulted sandbox is not entered again.
+    if (lfi_box_faulted(box, NULL))
+        return;
     ensure(proc->libsyms.free);
 
     LFI_INVOKE(proc->box, ctxp, proc->libsyms.free, void, (lfiptr),
@@ -268,6 +281,9 @@ EXPORT void
 lfi_lib_setjmp(struct LFIBox *box, struct LFIContext **ctxp, void *env, void *host_env, void (*callback)(void *, int))
 {
     struct LFILinuxProc *proc = lfi_box_data(box);
+    // A faulted sandbox is not entered again.
+    if (lfi_box_faulted(box, NULL))
+        return;
     ensure(proc->libsyms.setjmp);
 
     LFI_INVOKE(proc->box, ctxp, proc->libsyms.setjmp, int, (lfiptr, lfiptr, lfiptr),

@@ -26,6 +26,7 @@ lfi_ctx_entry:
     // save stack to host_sp_pointer
     mov x8, sp
     str x8, [x1]
+    str x8, [x0, #CTX_RUN_HOST_SP]
     // put entrypoint in x30
     mov x30, x2
     fpctrl_enter x0, x8, x9
@@ -112,6 +113,18 @@ lfi_ctx_end:
     ldp d8, d9,   [sp], 16
     autiasp
     ret
+
+// lfi_fault_end_run(struct LFIContext *ctx, int val)
+//
+// The fault handler resumes a faulted context that was entered with
+// lfi_ctx_run here, with the sandbox's FP control state still loaded. Ends the
+// run with val.
+.global lfi_fault_end_run
+.p2align 4
+lfi_fault_end_run:
+    bti jc
+    fpctrl_exit x0, x9, x10
+    b lfi_ctx_end
 
 .global lfi_syscall_entry
 .p2align 4
@@ -205,6 +218,9 @@ lfi_syscall_entry:
 .p2align 4
 lfi_rtcall_bad:
     bti jc
+// The fault handler recovers from this trap on behalf of the sandbox.
+.global lfi_fault_site_rtcall
+lfi_fault_site_rtcall:
     brk #0x1f1
 
 #ifndef __APPLE__

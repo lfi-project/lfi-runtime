@@ -249,6 +249,24 @@ LiveSandboxes& live_sandboxes();
 
 } // namespace detail
 
+// Options for Sandbox<LFI>::create.
+struct CreateOptions {
+    // Recover from faults in the sandboxed library instead of terminating
+    // the process. A library that faults (or calls exit or abort) is marked
+    // faulted, and the call into it returns a value-initialized result. From
+    // then on it is not entered again: calls return value-initialized
+    // results, allocations return null, and frees do nothing. Check faulted()
+    // to tell these results apart from real ones. A fault while the library
+    // initializes makes create return nullptr.
+    //
+    // This installs the runtime's signal handlers (see
+    // lfi_install_fault_handlers), which pass signals they do not handle on to
+    // the handlers installed before them. A program that installs its own
+    // handlers for SIGSEGV, SIGBUS, SIGILL, SIGFPE or SIGTRAP afterwards must
+    // call lfi_handle_signal from them first.
+    bool recover_faults = false;
+};
+
 // Process-global LFI engine manager. Optionally call init() before creating
 // sandboxes to set the capacity. If not called, the first Sandbox<LFI>::create
 // creates a default engine with capacity 1.
@@ -306,7 +324,19 @@ class Sandbox<LFI> {
 
 public:
     // Create a sandbox from an LFI binary. Returns nullptr on failure.
-    static std::unique_ptr<Sandbox<LFI>> create(const char* library_path);
+    static std::unique_ptr<Sandbox<LFI>> create(
+        const char* library_path, const CreateOptions& opts = {});
+
+    // Whether the sandbox has faulted, which is only possible if it was
+    // created with recover_faults. A faulted sandbox is never entered again,
+    // so it should be destroyed (and recreated if it is still needed).
+    // Threads that are inside the library when another thread faults it run
+    // until they return or make a system call.
+    bool faulted() const { return lfi_box_faulted(box_, nullptr); }
+
+    // Describes the first fault, or has kind None if the sandbox has not
+    // faulted.
+    FaultInfo fault_info() const;
 
     ~Sandbox();
 
@@ -363,6 +393,14 @@ private:
                       "LFI return values must be scalars of at most 8 bytes");
         static_assert((!std::is_reference_v<Args> && ...),
                       "LFI call arguments must be scalars of at most 8 bytes");
+        // A faulted sandbox is not entered again. A call that faults returns
+        // zero registers below, which also value-initializes the result.
+        if (faulted()) {
+            if constexpr (!std::is_void_v<Ret>)
+                return std::remove_cv_t<Ret>{};
+            else
+                return;
+        }
         detail::ScopedSandboxTLS _tls_guard(this);
 
         auto ctxp = get_thread_ctx();

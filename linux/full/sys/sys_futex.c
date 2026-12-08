@@ -2,6 +2,20 @@
 #include "full/sys/sys.h"
 
 #include <stdalign.h>
+#include <time.h>
+
+// In a sandbox with recovery enabled, waits block for at most this long and
+// then return as a spurious wakeup, which the sandbox handles by waiting
+// again. A thread that is waiting when another thread faults the sandbox
+// therefore makes another system call soon, at which it leaves the sandbox
+// (see sys_checkpoint), instead of blocking forever.
+#define FAULT_POLL_NS (100 * 1000 * 1000)
+
+static bool
+poll_for_faults(struct LFILinuxThread *t)
+{
+    return lfi_box_recovery_enabled(t->proc->box);
+}
 
 // Converts the address of a futex word to a host pointer. Returns 0, or a
 // negated Linux errno. The host futex operates on the sandbox memory directly.
@@ -43,6 +57,12 @@ futex_wait(struct LFILinuxThread *t, lfiptr uaddrp, int op, uint32_t val,
     if ((r = futex_addr(t, uaddrp, &uaddr)) < 0)
         return r;
 
+    if (poll_for_faults(t) &&
+        (!timeoutp || timeout.sec > 0 || timeout.nsec > FAULT_POLL_NS)) {
+        struct TimeSpec slice = { .sec = 0, .nsec = FAULT_POLL_NS };
+        r = host_futex_wait(t, uaddr, op, val, &slice);
+        return r == -LINUX_ETIMEDOUT ? 0 : r;
+    }
     return host_futex_wait(t, uaddr, op, val, timeoutp ? &timeout : NULL);
 }
 
@@ -64,6 +84,23 @@ futex_wait_bitset(struct LFILinuxThread *t, lfiptr uaddrp, int op, uint32_t val,
     if ((r = futex_addr(t, uaddrp, &uaddr)) < 0)
         return r;
 
+    if (poll_for_faults(t)) {
+        // The deadline is absolute, on the clock the operation names.
+        struct timespec now;
+        clock_gettime(op & LINUX_FUTEX_CLOCK_REALTIME ? CLOCK_REALTIME :
+                                                        CLOCK_MONOTONIC,
+            &now);
+        uint64_t nsec = (uint64_t) now.tv_nsec + FAULT_POLL_NS;
+        struct TimeSpec slice = {
+            .sec = (uint64_t) now.tv_sec + nsec / 1000000000,
+            .nsec = nsec % 1000000000,
+        };
+        if (!timeoutp || deadline.sec > slice.sec ||
+            (deadline.sec == slice.sec && deadline.nsec > slice.nsec)) {
+            r = host_futex_wait_bitset(t, uaddr, op, val, &slice, bitset);
+            return r == -LINUX_ETIMEDOUT ? 0 : r;
+        }
+    }
     return host_futex_wait_bitset(t, uaddr, op, val,
         timeoutp ? &deadline : NULL, bitset);
 }

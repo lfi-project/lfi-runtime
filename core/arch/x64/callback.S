@@ -29,6 +29,11 @@
 .macro lfi_callback_gen with_struct
     // Entrypoint for callbacks, with the target in %r10.
 #ifdef HAVE_PKU
+    // This push faults if the sandbox called back with its stack pointer at
+    // an unmapped address, which the fault handler recovers from on behalf of
+    // the sandbox.
+.global lfi_fault_site_cbpku\with_struct
+lfi_fault_site_cbpku\with_struct:
     pushq %rcx
     movq %rdx, %r11
     pku_all_access
@@ -84,19 +89,40 @@
     movdqu REGS_XMM(1)(%r11), %xmm1
 .endif
 
-    cmpq $1, CTX_ABORT_CALLBACK(%r11)
-    jne 1f
+    // Check if abort_callback is set, or if another context faulted the box
+    // while the callback ran, which aborts the same way as a fault on this
+    // context.
+    movq CTX_ABORT_CALLBACK(%r11), %r10
+    testq %r10, %r10
+    jnz 4f
+    movq CTX_BOX(%r11), %r10
+    cmpb $0, BOX_FAULTED(%r10)
+    je 1f
+    movq $ABORT_KIND_FAULT, %r10
+    movq %r10, CTX_ABORT_CALLBACK(%r11)
+4:
 
-    movq $0, CTX_ABORT_CALLBACK(%r11)
-    movq $1, CTX_ABORT_STATUS(%r11)
     // Drop the two words this callback pushed (old sandbox %rsp and saved
     // %r12) so %rsp is back at the host stack the trampoline saved, and record
     // it in REGS_HOST_SP.
     addq $16, %rsp
     movq %rsp, REGS_HOST_SP(%r11)
     movq %r11, %rdi
+    cmpq $ABORT_KIND_CB, %r10
+    jne 2f
+    // A callback abort applies once and keeps the callback's return value.
+    movq $0, CTX_ABORT_CALLBACK(%r11)
+    movq $ABORT_KIND_CB, CTX_ABORT_STATUS(%r11)
     // lfi_ret_abort does not return here.
     jmp lfi_ret_abort
+2:
+    // A fault stays set (see ABORT_KIND_FAULT), and the invocation ends as
+    // faulted. A callback made by lfi_ctx_run ends the run instead.
+    cmpq CTX_RUN_HOST_SP(%r11), %rsp
+    je 3f
+    jmp lfi_fault_ret_host
+3:
+    jmp lfi_fault_end_run_cb
 1:
 
 #ifdef ENABLE_SEGUE
@@ -132,7 +158,11 @@
 
     // Return to sandbox
 
-    // NOTE: This pop instruction could fault.
+    // This pop faults if the sandbox called back with its stack pointer at an
+    // unmapped address, which the fault handler recovers from on behalf of the
+    // sandbox.
+.global lfi_fault_site_cb\with_struct
+lfi_fault_site_cb\with_struct:
     popq %r11
     andl $0xffffffe0, %r11d
     addq %REG_BASE, %r11

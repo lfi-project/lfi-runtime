@@ -164,6 +164,27 @@ int result = sandbox->call(SBOX_FN(process_data), 42, cb);
 * Each host thread gets its own sandbox context, which is released when the
   thread exits or calls `detach_thread()`.
 
+### Fault Recovery
+
+By default, a fault in the sandboxed library (a segfault, a trap, or the
+library calling `abort` or `exit`) terminates the process. With
+`recover_faults`, the LFI backend instead marks the sandbox as faulted and
+returns from the call that faulted:
+
+```cpp
+sbox::CreateOptions opts;
+opts.recover_faults = true;
+auto sandbox = sbox::Sandbox<sbox::LFI>::create("./libfoo.lfi", opts);
+
+int r = sandbox->call(SBOX_FN(parse), input);
+if (sandbox->faulted()) {
+    sbox::FaultInfo f = sandbox->fault_info();
+    fprintf(stderr, "libfoo crashed (signal %d)\n", f.signo);
+    // Stop using the sandbox, and recreate it if it is still needed.
+    sandbox.reset();
+}
+```
+
 ### Shared Memory
 
 Map shared memory into both the host and sandbox for zero-copy data exchange:

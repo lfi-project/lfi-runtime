@@ -114,7 +114,8 @@ void LFIManager::release() {
     sandboxes_--;
 }
 
-std::unique_ptr<Sandbox<LFI>> Sandbox<LFI>::create(const char* library_path) {
+std::unique_ptr<Sandbox<LFI>> Sandbox<LFI>::create(const char* library_path,
+                                                   const CreateOptions& opts) {
     std::unique_ptr<Sandbox<LFI>> sb(new Sandbox<LFI>());
     LFILinuxEngine* linux_engine = LFIManager::acquire();
     if (!linux_engine) {
@@ -130,6 +131,13 @@ std::unique_ptr<Sandbox<LFI>> Sandbox<LFI>::create(const char* library_path) {
 
     sb->proc_ = lfi_proc_new(linux_engine);
     if (!sb->proc_) {
+        return nullptr;
+    }
+    if (opts.recover_faults &&
+        (!lfi_install_fault_handlers() ||
+         !lfi_box_enable_recovery(lfi_proc_box(sb->proc_)))) {
+        fprintf(stderr, "sbox: cannot enable fault recovery: %s\n",
+                lfi_errmsg());
         return nullptr;
     }
 
@@ -167,7 +175,29 @@ std::unique_ptr<Sandbox<LFI>> Sandbox<LFI>::create(const char* library_path) {
     lfi_linux_init_clone(sb->main_thread_);
     sb->main_thread_token_ = detail::thread_token();
 
+    // The library faulted while it initialized.
+    if (sb->faulted()) {
+        return nullptr;
+    }
+
     return sb;
+}
+
+FaultInfo Sandbox<LFI>::fault_info() const {
+    LFIFaultInfo info;
+    if (!lfi_box_faulted(box_, &info))
+        return {};
+    FaultInfo f;
+    switch (info.kind) {
+    case LFI_FAULT_SIGNAL: f.kind = FaultInfo::Kind::Signal; break;
+    case LFI_FAULT_EXIT: f.kind = FaultInfo::Kind::Exit; break;
+    default: f.kind = FaultInfo::Kind::Runtime; break;
+    }
+    f.signo = info.signo;
+    f.code = info.code;
+    f.pc = info.pc;
+    f.addr = info.addr;
+    return f;
 }
 
 Sandbox<LFI>::~Sandbox() {

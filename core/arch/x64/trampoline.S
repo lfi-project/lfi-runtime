@@ -215,6 +215,11 @@ lfi_trampoline_direct:
 #endif
 
 .lfi_trampoline_common:
+    // A faulted box is never entered again: return as if the invocation
+    // faulted.
+    cmpb $0, BOX_FAULTED(%r14)
+    jne .Ltrampoline_faulted
+
     // push sandbox rsp
     pushq REGS_RSP(%r11)
 
@@ -250,7 +255,11 @@ lfi_trampoline_direct:
     movq %rbx, %rcx
 #endif
 
-    // Push the return address onto the sandbox stack.
+    // Push the return address onto the sandbox stack. This faults if the
+    // sandbox left its stack pointer at an unmapped address, which the fault
+    // handler recovers from on behalf of the sandbox.
+.global lfi_fault_site_tramp
+lfi_fault_site_tramp:
     pushq %r11
 
     // load address of the target function
@@ -267,6 +276,13 @@ lfi_trampoline_direct:
     // this function should return via a runtime call
     jmpq *%r11
     int3
+
+.Ltrampoline_faulted:
+    // Build the frame that lfi_ret_abort unwinds, without entering.
+    pushq REGS_RSP(%r11)
+    movq %rsp, REGS_HOST_SP(%r11)
+    movq %r11, %rdi
+    jmp lfi_fault_ret_host
 
 // Accelerated return for library sandboxes.
 .p2align 4
@@ -311,6 +327,41 @@ lfi_ret_abort:
     addq $8, %rsp
     popq %r15
     ret
+
+// lfi_fault_ret(struct LFIContext *ctx)
+//
+// The fault handler resumes a faulted context here, with the sandbox's PKU and
+// FP state still loaded. Ends the innermost invocation on ctx as faulted.
+.p2align 4
+.global lfi_fault_ret
+lfi_fault_ret:
+    endbr64
+#ifdef HAVE_PKU
+    pku_all_access
+#endif
+    // Discard pending x87 exceptions and register contents, which the next
+    // waiting x87 instruction would otherwise raise or hand to the host.
+    fnclex
+    emms
+    fpctrl_exit %rdi
+    jmp .Lfault_ret_common
+
+// lfi_fault_ret_host(struct LFIContext *ctx)
+//
+// Same as lfi_fault_ret, for callers already running with the host's state
+// (runtime call handlers, and the trampoline above).
+.p2align 4
+.global lfi_fault_ret_host
+lfi_fault_ret_host:
+    endbr64
+.Lfault_ret_common:
+    movq $ABORT_KIND_FAULT, CTX_ABORT_STATUS(%rdi)
+    // The invocation returns zero.
+    xorl %eax, %eax
+    xorl %edx, %edx
+    xorps %xmm0, %xmm0
+    xorps %xmm1, %xmm1
+    jmp lfi_ret_abort
 
 // TODO: we can make this more efficient with one rsp subtraction.
 .macro pushx xmm

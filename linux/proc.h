@@ -127,6 +127,10 @@ struct LFILinuxThread {
     // syscall, which happens at most once, at the end of its startup.
     bool paused;
 
+    // Set while the runtime tears this thread down on behalf of the host
+    // thread it is attached to, during which the sandbox may exit it.
+    bool detaching;
+
     // Full-configuration state, or NULL in the minimal runtime.
     struct LFIFullThread *full;
 };
